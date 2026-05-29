@@ -1,0 +1,52 @@
+{
+  "name": "@letterapp/mcp",
+  "version": "0.1.0",
+  "description": "Letter MCP server - give your AI agent tools to set up and verify a Letter integration. Reads the credential written by `letter login`; no secret in your MCP config.",
+  "license": "MIT",
+  "homepage": "https://letter.app",
+  "author": "letter.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vincenzor/letter-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vincenzor/letter-mcp/issues"
+  },
+  "type": "module",
+  "bin": {
+    "letter-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "letter",
+    "letterapp",
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "agent"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run clean && npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
