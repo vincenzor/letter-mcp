@@ -1,5 +1,8 @@
 # @letterapp/mcp
 
+[![npm version](https://img.shields.io/npm/v/@letterapp/mcp)](https://www.npmjs.com/package/@letterapp/mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](./LICENSE)
+
 A [Model Context Protocol](https://modelcontextprotocol.io) server that gives your AI coding agent tools to set up and verify a [Letter](https://letter.app) integration.
 
 It reads the credential written by `npx @letterapp/cli` (`~/.letter/credentials.json`), so **your MCP config never contains a secret**.
