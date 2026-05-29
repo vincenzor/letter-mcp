@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+declare const PKG_VERSION: string;
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -8,7 +8,7 @@ import {
   resolveCredential,
 } from "./credentials.js";
 
-const VERSION = "0.1.0";
+const VERSION = PKG_VERSION;
 const USER_AGENT = "@letterapp/mcp";
 
 type TextResult = {
