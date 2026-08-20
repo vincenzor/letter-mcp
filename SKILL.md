@@ -1,6 +1,6 @@
 ---
 name: letter-mcp
-description: MCP server that gives an agent tools to set up and verify a Letter (product email automation) integration. Reads the credential written by `npx @letterapp/cli` (~/.letter/credentials.json), so no API key lives in the MCP config or chat. Tools: setup_guide, check_connection, send_test_event, identify, track.
+description: MCP server that gives an agent tools to set up and verify a Letter (product email automation) integration, and to send transactional email. Reads the credential written by `npx @letterapp/cli` (~/.letter/credentials.json), so no API key lives in the MCP config or chat. Tools: setup_guide, check_connection, send_test_event, identify, track, send_email.
 homepage: https://letter.app
 metadata: {"clawdbot":{"emoji":"✉️"}}
 ---
@@ -26,8 +26,8 @@ website: https://letter.app
 | Property | Value |
 |----------|-------|
 | **name** | letter-mcp |
-| **description** | MCP tools to set up and verify a Letter integration |
-| **tools** | setup_guide, check_connection, send_test_event, identify, track |
+| **description** | MCP tools to set up and verify a Letter integration, and send transactional email |
+| **tools** | setup_guide, check_connection, send_test_event, identify, track, send_email |
 
 ---
 
@@ -54,6 +54,7 @@ server just reads the resulting credential.
 | `send_test_event` | Prove the pipe end to end without app code. Optional `userId` / `email`. |
 | `identify` | Report a user: `userId` (stable), optional `email`, `traits`. |
 | `track` | Report an event: `userId`, `event`, optional `properties`. |
+| `send_email` | Send one transactional email to a specific person: `to`, `subject`, `html`/`text`, optional `from`, `replyTo`, `tag`, `metadata`, `idempotencyKey`. |
 
 ---
 
@@ -71,6 +72,10 @@ server just reads the resulting credential.
    (docs) in the server's environment to target a non-production instance.
 5. **CI without the CLI.** Set `LETTER_API_KEY` in the environment to override
    the credential file.
+6. **`send_email` really sends.** It is the only tool with a visible side
+   effect. Use it for mail the app owes a specific person (reset link, receipt,
+   alert), never for marketing - that belongs in a sequence or a broadcast.
+   Pass `idempotencyKey` anywhere the call might be repeated.
 
 ---
 
@@ -82,6 +87,7 @@ check_connection                    # has the project received data?
 send_test_event { }                 # send a test identify + track
 identify { userId, email?, traits? }
 track    { userId, event, properties? }
+send_email { to, subject, html?, text?, from?, tag?, idempotencyKey? }
 ```
 
 Prerequisite (run once, in a terminal): `npx @letterapp/cli`

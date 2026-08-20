@@ -1,6 +1,6 @@
 {
   "name": "@letterapp/mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Letter MCP server - give your AI agent tools to set up and verify a Letter integration. Reads the credential written by `letter login`; no secret in your MCP config.",
   "license": "MIT",
   "homepage": "https://letter.app",

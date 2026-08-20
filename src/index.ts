@@ -189,6 +189,70 @@ async function main(): Promise<void> {
     },
   );
 
+  // send_email: transactional send.
+  //
+  // The one tool here with a side effect the user can see in their inbox, so
+  // it is described in terms an agent can reason about: this is for mail the
+  // *application* owes a specific person (a reset link, a receipt), not for
+  // marketing, which belongs in a sequence or a broadcast.
+  server.tool(
+    "send_email",
+    "Send one transactional email through Letter (like Postmark): a password reset, receipt, verification link, or alert to a specific person. Sends immediately from the project's verified domain. Not for marketing or newsletters - those belong in a sequence or broadcast. Supply an idempotencyKey when the caller might retry.",
+    {
+      to: z.string().describe("Recipient email address."),
+      subject: z.string(),
+      html: z.string().optional().describe("HTML body."),
+      text: z
+        .string()
+        .optional()
+        .describe("Plain-text body. Derived from html when omitted."),
+      from: z
+        .string()
+        .optional()
+        .describe(
+          "Must be on a verified sending domain. Defaults to the project's From address.",
+        ),
+      fromName: z.string().optional(),
+      replyTo: z.string().optional(),
+      tag: z
+        .string()
+        .optional()
+        .describe("Grouping label, e.g. password-reset."),
+      metadata: z.record(z.string()).optional(),
+      idempotencyKey: z
+        .string()
+        .optional()
+        .describe("A replay with the same key returns the original send."),
+    },
+    async (args) => {
+      const cred = await resolveCredential();
+      if (!cred) return NOT_CONNECTED;
+      if (!args.html && !args.text) {
+        return text("Provide `html`, `text`, or both.", true);
+      }
+      const res = await api(cred, "POST", "/v1/send", args);
+      if (!res.ok) {
+        const err = (res.json as { error?: { message?: string } })?.error;
+        return text(
+          `Send failed (HTTP ${res.status}): ${err?.message ?? "unknown error"}`,
+          true,
+        );
+      }
+      const data = res.json as {
+        id: string;
+        messageId: string | null;
+        replayed: boolean;
+      };
+      return text(
+        data.replayed
+          ? `Already sent: that idempotency key returned the original message (${data.id}).`
+          : `Sent to ${args.to}. Letter id ${data.id}${
+              data.messageId ? `, provider message id ${data.messageId}` : ""
+            }.`,
+      );
+    },
+  );
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

@@ -56,8 +56,14 @@ The API key is never printed to the terminal or chat. In CI you can instead set 
 | `send_test_event` | Sends a test `identify` + `track` to prove the pipe works end to end. Optional `userId` / `email`. |
 | `identify` | Report a user to Letter (`userId`, optional `email`, `traits`). |
 | `track` | Report an event a user performed (`userId`, `event`, optional `properties`). |
+| `send_email` | Send one transactional email (`to`, `subject`, `html`/`text`, optional `from`, `replyTo`, `tag`, `metadata`, `idempotencyKey`). |
 
 When no credential is found, every tool returns a friendly "run `npx @letterapp/cli` first" message instead of failing.
+
+`send_email` is the only tool with a side effect the user will see in their
+inbox. It is for mail the application owes a specific person - a reset link, a
+receipt, an alert - and sends immediately from the project's verified domain.
+Marketing belongs in a sequence or a broadcast, not here.
 
 ---
 
