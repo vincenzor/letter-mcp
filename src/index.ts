@@ -4,9 +4,19 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   type Credential,
+  type ManagementCredential,
   docsBase,
   resolveCredential,
+  resolveManagementCredential,
+  resolveProjectSlug,
 } from "./credentials.js";
+import {
+  HTML_TEMPLATE_GUIDE,
+  hasUnsubscribeTag,
+  summarizeTemplate,
+  validateHtmlSource,
+  type TemplateRow,
+} from "./html-templates.js";
 
 const VERSION = PKG_VERSION;
 const USER_AGENT = "@letterapp/mcp";
@@ -22,6 +32,11 @@ function text(t: string, isError = false): TextResult {
 
 const NOT_CONNECTED = text(
   "No Letter credential found. Run `npx @letterapp/cli` in your project to log in (it writes ~/.letter/credentials.json), or set LETTER_API_KEY in the environment. The key is provisioned via a browser confirmation - never paste it into chat.",
+  true,
+);
+
+const NOT_CONNECTED_MGMT = text(
+  "No workspace PAT found. Custom HTML templates use the Management API (lt_pat_*). Run `npx @letterapp/cli` so it writes ~/.letter/credentials.json, or set LETTER_PAT. The project ingestion key (LETTER_API_KEY / lt_live_*) cannot create templates.",
   true,
 );
 
@@ -47,6 +62,63 @@ async function api(
     json = null;
   }
   return { ok: res.ok, status: res.status, json };
+}
+
+async function managementApi(
+  cred: ManagementCredential,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  pathname: string,
+  body?: unknown,
+): Promise<{ ok: boolean; status: number; json: unknown }> {
+  const res = await fetch(`${cred.baseUrl}${pathname}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${cred.pat}`,
+      "content-type": "application/json",
+      "user-agent": USER_AGENT,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: unknown = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  return { ok: res.ok, status: res.status, json };
+}
+
+function managementError(
+  status: number,
+  json: unknown,
+  fallback: string,
+): TextResult {
+  const err = (json as { error?: { message?: string } })?.error;
+  return text(
+    `${fallback} (HTTP ${status}): ${err?.message ?? "unknown error"}`,
+    true,
+  );
+}
+
+async function withProject(
+  project: string | undefined,
+): Promise<
+  | { ok: true; cred: ManagementCredential; slug: string }
+  | { ok: false; result: TextResult }
+> {
+  const cred = await resolveManagementCredential();
+  if (!cred) return { ok: false, result: NOT_CONNECTED_MGMT };
+  const slug = resolveProjectSlug(cred, project);
+  if (!slug) {
+    return {
+      ok: false,
+      result: text(
+        "No project slug. Pass `project`, set LETTER_PROJECT, or run `npx @letterapp/cli` to connect a project.",
+        true,
+      ),
+    };
+  }
+  return { ok: true, cred, slug };
 }
 
 async function main(): Promise<void> {
@@ -250,6 +322,225 @@ async function main(): Promise<void> {
               data.messageId ? `, provider message id ${data.messageId}` : ""
             }.`,
       );
+    },
+  );
+
+  // Custom HTML templates. These are layout wrappers around the TipTap body
+  // ({{{content}}} required, {{unsubscribe_url}} recommended). They hit the
+  // Management API with the workspace PAT, not the project ingestion key.
+  server.tool(
+    "html_template_guide",
+    "How to create a custom HTML email template in Letter. Returns the tag contract: {{{content}}} is required (TipTap body slot); {{unsubscribe_url}} (or {{{unsubscribe}}}) should be in the footer. Use this before create_html_template. Templates are chrome around sequence/broadcast bodies, not a replacement for the composer.",
+    {},
+    async () => {
+      try {
+        for (const path of ["/docs/templates/raw.txt", "/docs/templates/raw"]) {
+          const res = await fetch(`${docsBase()}${path}`, {
+            headers: { "user-agent": USER_AGENT },
+          });
+          if (res.ok) return text(await res.text());
+        }
+      } catch {
+        // fall through to the built-in contract
+      }
+      return text(HTML_TEMPLATE_GUIDE);
+    },
+  );
+
+  server.tool(
+    "list_templates",
+    "List email templates in the connected Letter project. Each row has id, name, is_default, and kind (`html` = custom HTML layout with html_source, `visual` = Visual or Text-only). Use get_template to read html_source. Custom HTML layouts must include {{{content}}} and should include {{unsubscribe_url}}.",
+    {
+      project: z
+        .string()
+        .optional()
+        .describe("Project slug. Defaults to LETTER_PROJECT or the project from letter login."),
+    },
+    async ({ project }) => {
+      const ctx = await withProject(project);
+      if (!ctx.ok) return ctx.result;
+      const res = await managementApi(
+        ctx.cred,
+        "GET",
+        `/v1/projects/${ctx.slug}/templates`,
+      );
+      if (!res.ok) {
+        return managementError(res.status, res.json, "Could not list templates");
+      }
+      const rows = ((res.json as { data?: TemplateRow[] })?.data ?? []).map(
+        summarizeTemplate,
+      );
+      return text(JSON.stringify({ project: ctx.slug, data: rows }, null, 2));
+    },
+  );
+
+  server.tool(
+    "get_template",
+    "Get one email template, including html_source when it is a custom HTML layout. Visual / Text-only templates have html_source: null.",
+    {
+      id: z.string().describe("Template id."),
+      project: z
+        .string()
+        .optional()
+        .describe("Project slug. Defaults to LETTER_PROJECT or the project from letter login."),
+    },
+    async ({ id, project }) => {
+      const ctx = await withProject(project);
+      if (!ctx.ok) return ctx.result;
+      const res = await managementApi(
+        ctx.cred,
+        "GET",
+        `/v1/projects/${ctx.slug}/templates/${encodeURIComponent(id)}`,
+      );
+      if (!res.ok) {
+        return managementError(res.status, res.json, "Could not get template");
+      }
+      return text(JSON.stringify(res.json, null, 2));
+    },
+  );
+
+  server.tool(
+    "create_html_template",
+    "Create a custom HTML email template (layout wrapper). html_source MUST include {{{content}}} (or {{content}}) where the TipTap body is inserted. Include {{unsubscribe_url}} in an <a href> (or {{{unsubscribe}}} for a ready-made Unsubscribe link). If those unsubscribe tags are missing, Letter appends a footer. The Sent with Letter badge is appended unless hide_badge is true (paid plans). Max 500 KB. Sequences and broadcasts still author the body in TipTap — this is the chrome around it. Call html_template_guide first if you have not read the contract.",
+    {
+      name: z.string().describe("Internal template name."),
+      html_source: z
+        .string()
+        .describe(
+          "HTML layout. MUST include {{{content}}} (or {{content}}). SHOULD include {{unsubscribe_url}} or {{{unsubscribe}}}.",
+        ),
+      hide_badge: z
+        .boolean()
+        .optional()
+        .describe(
+          'Hide the "Sent with Letter" badge at the bottom of the email. Paid plans can hide it. Defaults to false (badge shown).',
+        ),
+      project: z
+        .string()
+        .optional()
+        .describe("Project slug. Defaults to LETTER_PROJECT or the project from letter login."),
+    },
+    async ({ name, html_source, hide_badge, project }) => {
+      const check = validateHtmlSource(html_source);
+      if (!check.ok) return text(check.message, true);
+      const ctx = await withProject(project);
+      if (!ctx.ok) return ctx.result;
+      const payload: Record<string, unknown> = { name, html_source };
+      if (hide_badge !== undefined) payload.hide_badge = hide_badge;
+      const res = await managementApi(
+        ctx.cred,
+        "POST",
+        `/v1/projects/${ctx.slug}/templates`,
+        payload,
+      );
+      if (!res.ok) {
+        return managementError(res.status, res.json, "Could not create template");
+      }
+      const created = res.json as TemplateRow;
+      const unsubNote = created.html_source && !hasUnsubscribeTag(created.html_source)
+        ? " Letter will append an unsubscribe footer because {{unsubscribe_url}} / {{{unsubscribe}}} were omitted."
+        : "";
+      return text(
+        `Created custom HTML template ${created.id} (${created.name}). Body slot: {{{content}}}.${unsubNote}`,
+      );
+    },
+  );
+
+  server.tool(
+    "delete_contacts",
+    "Delete one or more contacts from the Letter project by their external id (the userId passed to identify). Suppression list entries are kept: deleting a contact does not start mailing a suppressed address if they identify again. Uses the Management API (workspace PAT).",
+    {
+      external_ids: z
+        .array(z.string())
+        .min(1)
+        .max(100)
+        .describe("External ids (identify userId values) to delete."),
+      project: z
+        .string()
+        .optional()
+        .describe("Project slug. Defaults to LETTER_PROJECT or the project from letter login."),
+    },
+    async ({ external_ids, project }) => {
+      const ctx = await withProject(project);
+      if (!ctx.ok) return ctx.result;
+      const res = await managementApi(
+        ctx.cred,
+        "POST",
+        `/v1/projects/${ctx.slug}/contacts/bulk-delete`,
+        { external_ids },
+      );
+      if (!res.ok) {
+        return managementError(res.status, res.json, "Could not delete contacts");
+      }
+      const data = res.json as { deleted?: string[]; not_found?: string[] };
+      const deleted = data.deleted ?? [];
+      const missing = data.not_found ?? [];
+      const parts = [`Deleted ${deleted.length} contact(s).`];
+      if (deleted.length) parts.push(`Removed: ${deleted.join(", ")}.`);
+      if (missing.length) {
+        parts.push(`Not found: ${missing.join(", ")}.`);
+      }
+      parts.push("Suppression list entries were kept.");
+      return text(parts.join(" "));
+    },
+  );
+
+  server.tool(
+    "update_html_template",
+    "Update a custom HTML email template. html_source MUST include {{{content}}} (or {{content}}) when set to a string. Pass html_source: null to switch back to a Visual / Text-only template. Include {{unsubscribe_url}} in an <a href> (or {{{unsubscribe}}}) or Letter appends a footer. hide_badge toggles the Sent with Letter badge (paid plans).",
+    {
+      id: z.string().describe("Template id."),
+      html_source: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          "HTML layout (must include {{{content}}}), or null to clear the layout.",
+        ),
+      name: z.string().optional(),
+      hide_badge: z
+        .boolean()
+        .optional()
+        .describe(
+          'Hide the "Sent with Letter" badge at the bottom of the email. Paid plans can hide it.',
+        ),
+      project: z
+        .string()
+        .optional()
+        .describe("Project slug. Defaults to LETTER_PROJECT or the project from letter login."),
+    },
+    async ({ id, html_source, name, hide_badge, project }) => {
+      if (
+        html_source === undefined &&
+        name === undefined &&
+        hide_badge === undefined
+      ) {
+        return text("Provide `html_source`, `name`, and/or `hide_badge`.", true);
+      }
+      if (typeof html_source === "string") {
+        const check = validateHtmlSource(html_source);
+        if (!check.ok) return text(check.message, true);
+      }
+      const ctx = await withProject(project);
+      if (!ctx.ok) return ctx.result;
+      const body: Record<string, unknown> = {};
+      if (html_source !== undefined) body.html_source = html_source;
+      if (name !== undefined) body.name = name;
+      if (hide_badge !== undefined) body.hide_badge = hide_badge;
+      const res = await managementApi(
+        ctx.cred,
+        "PATCH",
+        `/v1/projects/${ctx.slug}/templates/${encodeURIComponent(id)}`,
+        body,
+      );
+      if (!res.ok) {
+        return managementError(res.status, res.json, "Could not update template");
+      }
+      const updated = res.json as TemplateRow;
+      if (updated.html_source == null) {
+        return text(`Updated ${updated.id} (${updated.name}). Now Visual / Text-only.`);
+      }
+      return text(`Updated custom HTML template ${updated.id} (${updated.name}).`);
     },
   );
 

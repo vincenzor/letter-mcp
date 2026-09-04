@@ -1,7 +1,7 @@
 {
   "name": "@letterapp/mcp",
-  "version": "0.3.0",
-  "description": "Letter MCP server - give your AI agent tools to set up and verify a Letter integration. Reads the credential written by `letter login`; no secret in your MCP config.",
+  "version": "0.5.0",
+  "description": "Letter MCP server - give your AI agent tools to set up a Letter integration, send transactional email, create custom HTML email templates, and delete contacts. Reads the credential written by `letter login`; no secret in your MCP config.",
   "license": "MIT",
   "homepage": "https://letter.app",
   "author": "letter.app",
@@ -38,6 +38,7 @@
   "scripts": {
     "dev": "tsup --watch",
     "build": "tsup",
+    "prepublishOnly": "npm run build",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit"
   },

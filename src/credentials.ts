@@ -11,8 +11,17 @@ export type Credential = {
   project?: { slug: string; name: string };
 };
 
+/** Workspace PAT for the Management API (templates, sequences, …). */
+export type ManagementCredential = {
+  pat: string;
+  baseUrl: string;
+  project?: { slug: string; name: string };
+};
+
 type StoredCredential = {
   apiKey: string;
+  /** Workspace Personal Access Token (lt_pat_*) written by `letter login`. */
+  pat?: string;
   baseUrl?: string;
   project?: { slug: string; name: string };
 };
@@ -52,7 +61,51 @@ export async function resolveCredential(): Promise<Credential | null> {
   }
 }
 
-/** Docs origin for fetching the agent-setup guide. */
+/**
+ * Workspace PAT for Management API tools (templates). Priority:
+ *   1. LETTER_PAT (+ LETTER_BASE_URL, LETTER_PROJECT) from the environment.
+ *   2. `pat` in ~/.letter/credentials.json written by `letter login`.
+ *
+ * The project ingestion key (`LETTER_API_KEY` / `lt_live_*`) cannot call
+ * these endpoints. Returns null when no PAT is present.
+ */
+export async function resolveManagementCredential(): Promise<ManagementCredential | null> {
+  const envPat = process.env.LETTER_PAT;
+  if (envPat) {
+    const slug = process.env.LETTER_PROJECT;
+    return {
+      pat: envPat,
+      baseUrl: (process.env.LETTER_BASE_URL || DEFAULT_API_BASE).replace(
+        /\/$/,
+        "",
+      ),
+      project: slug ? { slug, name: slug } : undefined,
+    };
+  }
+
+  try {
+    const file = path.join(homedir(), ".letter", "credentials.json");
+    const parsed = JSON.parse(await readFile(file, "utf8")) as StoredCredential;
+    if (!parsed.pat) return null;
+    return {
+      pat: parsed.pat,
+      baseUrl: (parsed.baseUrl || DEFAULT_API_BASE).replace(/\/$/, ""),
+      project: parsed.project,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** `--project` / tool arg > LETTER_PROJECT > the project from `letter login`. */
+export function resolveProjectSlug(
+  cred: ManagementCredential,
+  explicit?: string,
+): string | null {
+  return explicit || process.env.LETTER_PROJECT || cred.project?.slug || null;
+}
+
+/** Docs origin for fetching the agent-setup / templates guides. */
 export function docsBase(): string {
   return (process.env.LETTER_DOCS_URL || DEFAULT_DOCS_BASE).replace(/\/$/, "");
 }
